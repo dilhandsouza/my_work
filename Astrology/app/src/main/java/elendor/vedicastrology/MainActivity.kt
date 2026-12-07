@@ -113,8 +113,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (AccessGate.enforce(this)) AccessGate.revalidate(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!AccessGate.enforce(this)) return
         setContentView(R.layout.activity_main)
 
         // Target SDK 35+ draws edge-to-edge, so keep content clear of the system bars.

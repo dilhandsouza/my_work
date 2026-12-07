@@ -57,3 +57,34 @@ gradle testDebugUnitTest assembleDebug
 Build requirements are now AGP 8.10.1, Gradle 8.11.1, compileSdk/targetSdk 36. See QUICKSTART.md for the AAB and Play checklist.
 
 Birth place: type a city and pick it from the live suggestions (Open-Meteo geocoding). Latitude, longitude and the IANA time zone are filled in automatically; needs internet.
+
+## Premium edition (login + payment)
+
+The build has two product flavors:
+
+| Flavor | applicationId | Behaviour |
+|---|---|---|
+| `standard` | `elendor.vedicastrology` | Free, no login. |
+| `premium` | `elendor.vedicastrology.premium` | Google sign-in, then a paid plan (2 or 3 years). Nothing opens until both are done. |
+
+Build: `gradle assemblePremiumRelease bundlePremiumRelease`
+(outputs `app\build\outputs\apk\premium\release\` and `...\bundle\premiumRelease\`; copies are in `dist\VedicAstrology-Premium-1.0.*`).
+Standard: `assembleStandardRelease bundleStandardRelease`.
+
+How it works (`app\src\premium\`):
+- `AccessGate` is checked in `MainActivity.onCreate`/`onResume`; without a signed-in user and an unexpired plan it opens `PaywallActivity`.
+- `PaywallActivity`: Google sign-in via Credential Manager, then two one-time in-app products bought with Play Billing.
+- `PlayBilling`: access runs from purchase time plus 2 or 3 years. Purchases are re-read from Play at each app start, so a refund
+  revokes access. Expired purchases are consumed so the plan can be bought again. "Restore purchase" re-syncs on a new phone.
+
+Setup before it works for real:
+1. In Google Cloud Console create an OAuth **Web** client ID and an **Android** client ID (package `elendor.vedicastrology.premium`,
+   SHA-1 of the release/Play signing key). Pass the web ID at build time: `gradle assemblePremiumRelease -PgoogleWebClientId=<id>.apps.googleusercontent.com`
+   (or put `googleWebClientId=...` in `gradle.properties`).
+2. In Play Console create the app `elendor.vedicastrology.premium` and two **one-time in-app products** with IDs `premium_2_years` and
+   `premium_3_years`; set prices there (the app displays the Play price). Upload the premium AAB and test with a licence tester account.
+
+Limitations: there is no own server, so the Google ID token is not verified server-side and the entitlement lives on the device
+(a rooted phone could tamper with it; Play is re-checked on each start). The Play purchase belongs to the phone's Play account, the sign-in
+account is only used to identify the user. Paywall text is English only. Tested on the emulator only up to the paywall
+(the emulator has no Play Billing and the placeholder client ID cannot sign in), so the real sign-in and payment flows are untested.
