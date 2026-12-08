@@ -46,6 +46,18 @@ def render_table(rows: list[dict[str, object]], description: str) -> None:
     st.markdown("\n".join(lines))
 
 
+def render_term_documents(engine: SearchEngine, terms: list[str], description: str) -> None:
+    matched: dict[int, list[str]] = {}
+    for term in terms:
+        for doc_id in engine.inverted.get(term, {}):
+            matched.setdefault(doc_id, []).append(term)
+    rows = [
+        {"document": engine.document_by_id[doc_id].name, "matched terms": ", ".join(sorted(matched[doc_id]))}
+        for doc_id in sorted(matched)
+    ]
+    render_table(rows, description)
+
+
 st.set_page_config(
     page_title="Information retrieval lab",
     page_icon=":material/search:",
@@ -76,6 +88,8 @@ with st.sidebar:
         help="The lemmatizer uses local English inflection rules and does not download language data.",
         key="normalizer",
     )
+    if not lowercase and normalizer != "None":
+        st.caption("Stemming and lemmatization lowercase terms as part of normalization.")
     retrieval_method = st.selectbox(
         "Retrieval method",
         ["BM25", "Boolean AND", "Boolean OR"],
@@ -455,7 +469,7 @@ with tabs[3]:
         )
     if benchmark_submitted:
         benchmark_queries = [
-            term.strip().lower()
+            term.strip()
             for term in benchmark_query_text.split(",")
             if term.strip()
         ][:20]
@@ -548,12 +562,15 @@ with tabs[4]:
             key="tolerant_submit",
         )
     if tolerant_submitted:
+        case_sensitive = not lowercase and normalizer == "None"
         if not wildcard_pattern.strip():
             st.warning("Enter a wildcard pattern.")
         else:
             wildcard_matches, candidate_count = wildcard_search(
                 engine.vocabulary,
                 wildcard_pattern.strip(),
+                limit=len(engine.vocabulary),
+                case_sensitive=case_sensitive,
             )
             st.subheader("Wildcard and k-gram result")
             st.write(f"Matches: {', '.join(wildcard_matches) if wildcard_matches else 'none'}")
@@ -561,16 +578,29 @@ with tabs[4]:
                 f"The 2-gram index reduced verification to {candidate_count:,} candidate term(s) "
                 f"from {len(engine.vocabulary):,} indexed terms."
             )
-        normalized_spelling = spelling_query.strip().lower()
-        if normalized_spelling:
+            render_term_documents(
+                engine, wildcard_matches, "Documents containing the displayed wildcard-matched terms.",
+            )
+        spelling_terms = tokenize(
+            spelling_query, lowercase=lowercase, remove_stopwords=False,
+            split_hyphens=split_hyphens, normalizer=normalizer,
+        )
+        if spelling_query.strip() and len(spelling_terms) != 1:
+            st.warning("Enter one searchable word for spelling correction.")
+        elif spelling_terms:
+            normalized_spelling = spelling_terms[0]
             suggestions = spelling_suggestions(
                 engine.vocabulary,
                 normalized_spelling,
                 {term: len(postings) for term, postings in engine.inverted.items()},
+                case_sensitive=case_sensitive,
             )
             st.subheader("Edit-distance spelling suggestions")
             if normalized_spelling in engine.vocabulary:
                 st.success(f"“{normalized_spelling}” is already in the indexed vocabulary.")
+                render_term_documents(
+                    engine, [normalized_spelling], "Documents containing the indexed word.",
+                )
             elif suggestions:
                 render_table(
                     [
@@ -579,33 +609,125 @@ with tabs[4]:
                     ],
                     f"Spelling suggestions for {normalized_spelling}, ranked by edit distance.",
                 )
+                render_term_documents(
+                    engine, [word for word, _ in suggestions],
+                    "Documents containing one or more of the suggested terms.",
+                )
             else:
                 st.info("No vocabulary term was found within two edits.")
 
 with tabs[5]:
     st.header("Inferences and discussion")
-    quality_rows = compare_normalizers(documents)
     st.subheader("Stemming versus lemmatization")
-    render_table(
-        quality_rows,
-        "Macro precision, recall, and F1 for exact matching, Porter stemming, and rule-based lemmatization.",
-    )
-    best_quality = max(quality_rows, key=lambda row: float(row["macro F1"]))
-    selected_quality = next(
-        (row for row in quality_rows if row["normalizer"] == normalizer),
-        None,
-    )
-    baseline_quality = next(
-        row for row in quality_rows if row["normalizer"] == "No normalization (exact baseline)"
-    )
-    stemming_quality = next(row for row in quality_rows if row["normalizer"] == "Porter stemming")
-    lemmatization_quality = next(
-        row for row in quality_rows if row["normalizer"] == "Rule-based lemmatization"
-    )
-    stemming_vs_lemma = max(
-        (stemming_quality, lemmatization_quality),
-        key=lambda row: float(row["macro F1"]),
-    )
+    collection_key = upload_signature if uploaded_files else "sample"
+    if st.session_state.get("judgment_collection") != collection_key:
+        st.session_state["judgment_collection"] = collection_key
+        st.session_state["manual_judgments"] = []
+    sample_topics = [
+        ("pride prejudice", "pride-and-prejudice"),
+        ("frankenstein", "frankenstein"),
+        ("alice wonderland", "alice-in-wonderland"),
+        ("sherlock holmes", "sherlock-holmes"),
+    ]
+    sample_judgments = [
+        (query, {index for index, document in enumerate(documents) if f"_{work}_excerpt" in document.name})
+        for query, work in sample_topics
+    ] if not uploaded_files else []
+    if sample_judgments:
+        author_documents = {"01_pride-and-prejudice_excerpt01.txt", "19_frankenstein_excerpt19.pdf"}
+        sample_judgments.append((
+            "author", {index for index, document in enumerate(documents) if document.name in author_documents}
+        ))
+    judgment_options = ["Sample judgments", "Manual judgments"] if sample_judgments else ["Manual judgments"]
+    judgment_mode = st.selectbox("Relevance judgments", judgment_options, key="judgment_mode")
+    if judgment_mode == "Sample judgments":
+        judgments = sample_judgments
+        st.caption(
+            "Four queries ask for excerpts from a named work, using source-work labels in file names. "
+            "The fifth asks for the noun author or authors (not authority), using two manually reviewed "
+            "documents. This small, task-specific set is not a general semantic benchmark."
+        )
+    else:
+        st.caption(
+            "Inspect the collection and label all relevant documents for each query independently of "
+            "the search results. Unselected documents are treated as non-relevant."
+        )
+        document_options = {
+            f"{index + 1}: {document.name}": index for index, document in enumerate(documents)
+        }
+        with st.form("judgment_form"):
+            judged_query = st.text_input("Judged query", key="judged_query", max_chars=200)
+            relevant_documents = st.multiselect(
+                "Relevant documents", list(document_options), key="relevant_documents",
+            )
+            add_judgment = st.form_submit_button("Add or update judgment", key="add_judgment")
+        if add_judgment:
+            if not judged_query.strip() or not relevant_documents:
+                st.warning("Enter a query and select at least one relevant document.")
+            else:
+                manual = [
+                    item for item in st.session_state["manual_judgments"]
+                    if item[0].casefold() != judged_query.strip().casefold()
+                ]
+                manual.append((judged_query.strip(), {document_options[name] for name in relevant_documents}))
+                st.session_state["manual_judgments"] = manual
+        if st.button("Clear manual judgments", key="clear_judgments"):
+            st.session_state["manual_judgments"] = []
+        judgments = st.session_state["manual_judgments"]
+
+    quality_inference = "Add judged queries to determine whether preprocessing improves retrieval quality."
+    normalization_inference = "Add judged queries to compare stemming with lemmatization."
+    if judgments:
+        render_table(
+            [
+                {
+                    "query": query,
+                    "relevant documents": len(relevant),
+                    "document names": ", ".join(documents[index].name for index in sorted(relevant)),
+                }
+                for query, relevant in judgments
+            ],
+            "Evaluation queries and independently identified relevant documents.",
+        )
+        quality_key = (
+            collection_key, lowercase, split_hyphens,
+            tuple((query, tuple(sorted(relevant))) for query, relevant in judgments),
+        )
+        if st.session_state.get("quality_key") != quality_key:
+            st.session_state["quality_results"] = compare_normalizers(
+                documents, judgments, lowercase=lowercase, split_hyphens=split_hyphens,
+            )
+            st.session_state["quality_key"] = quality_key
+        quality_rows, quality_details = st.session_state["quality_results"]
+        st.caption(
+            "Boolean OR retrieval considers all documents. Macro F1 is the mean of per-query F1; "
+            "each configuration uses the same judgments, case and hyphen settings."
+        )
+        render_table(quality_rows, "Macro precision, recall and F1 for each preprocessing configuration.")
+        with st.expander("Per-query retrieval measurements"):
+            render_table(quality_details, "Per-query relevant and retrieved counts, precision, recall and F1.")
+        best_score = max(float(row["macro F1"]) for row in quality_rows)
+        winners = [
+            f"{row['normalizer']} (stop words {'removed' if row['stop words removed'] else 'retained'})"
+            for row in quality_rows if abs(float(row["macro F1"]) - best_score) < 1e-12
+        ]
+        quality_inference = (
+            f"The highest macro F1 on these judgments is {best_score:.3f}: {', '.join(winners)}. "
+            "Equal scores are ties; this conclusion applies only to the evaluated queries and judgments."
+        )
+        stem = next(row for row in quality_rows if row["normalizer"] == "Porter stemming"
+                    and row["stop words removed"] == remove_stopwords)
+        lemma = next(row for row in quality_rows if row["normalizer"] == "Rule-based lemmatization"
+                     and row["stop words removed"] == remove_stopwords)
+        stem_f1, lemma_f1 = float(stem["macro F1"]), float(lemma["macro F1"])
+        if abs(stem_f1 - lemma_f1) < 1e-12:
+            normalization_inference = f"Stemming and lemmatization tie at macro F1 {stem_f1:.3f}."
+        else:
+            better = "Stemming" if stem_f1 > lemma_f1 else "Lemmatization"
+            normalization_inference = (
+                f"{better} scores higher with the current stop-word setting "
+                f"(stemming {stem_f1:.3f}; lemmatization {lemma_f1:.3f})."
+            )
     benchmark_averages = st.session_state.get("benchmark_averages")
     if benchmark_averages:
         benchmark_search_winner = min(
@@ -618,16 +740,6 @@ with tabs[5]:
         )
     else:
         tree_inference = "Run the multi-query benchmark in the dictionary tab to compare tree timings."
-    if selected_quality is not None:
-        selected_f1 = float(selected_quality["macro F1"])
-        baseline_f1 = float(baseline_quality["macro F1"])
-        st.write(
-            f"On this collection, the exact-token proxy's highest macro F1 is "
-            f"{float(best_quality['macro F1']):.3f} for **{best_quality['normalizer']}**. "
-            f"The selected normalization scores {selected_f1:.3f}; the exact baseline scores "
-            f"{baseline_f1:.3f}. This score rewards precision against exact-token relevance labels, "
-            "so it does not capture the recall benefit of matching related inflections."
-        )
     st.subheader("Assignment questions")
     stop_tokens = sum(
         len(
@@ -645,24 +757,19 @@ with tabs[5]:
     reduction = (1 - selected_tokens / stop_tokens) * 100 if stop_tokens else 0
     st.markdown(
         f"""
-- **Which preprocessing technique improved retrieval quality?** Lowercasing and consistent
-  tokenization make matches reliable; stop-word removal reduced the indexed token count by
-  **{reduction:.1f}%** with the current settings. The normalization comparison above reports measured
-  macro precision, recall, and F1 against exact-token relevance labels; **{best_quality['normalizer']}**
-  achieved the highest macro F1 ({float(best_quality['macro F1']):.3f}) on this proxy.
-- **Was stemming or lemmatization better?** **{stemming_vs_lemma['normalizer']}** scored higher macro
-  F1 ({float(stemming_vs_lemma['macro F1']):.3f}) in this comparison. The
-  rule-based lemmatizer is intentionally lightweight; it avoids external model downloads but can miss
-  irregular forms. For a production-quality linguistic comparison, use a corpus-backed lemmatizer and
-  human relevance judgments.
+- **Which preprocessing technique improved retrieval quality?** {quality_inference}
+  The current stop-word setting changes the indexed token count by **{reduction:.1f}%**; token
+  reduction alone does not establish a quality improvement.
+- **Was stemming or lemmatization better?** {normalization_inference} The rule-based lemmatizer
+  is intentionally lightweight and can miss irregular forms.
 - **Which phrase index was more accurate?** The positional index checks adjacency and rejects the
   controlled false-positive example. Document-level biword intersection can accept separated pairs.
 - **Which tree structure was faster?** {tree_inference}
 - **How tolerant is retrieval?** Two-gram wildcard candidates are verified against the complete
-  wildcard pattern, while spelling correction suggests indexed terms within two Levenshtein edits.
+  wildcard pattern; spelling correction suggests terms within two edits. Both display matching documents.
 - **Limitations:** English-only stop words and simple rule-based lemmatization; no OCR for scanned
-  PDFs; no semantic ranking; exact-token relevance labels are a proxy, not human judgments; timing is
-  sensitive to the local machine and small in-memory corpus.
+  PDFs; no semantic ranking; the sample judgments are few and task-specific;
+  timing is sensitive to the local machine and small in-memory corpus.
 - **Possible improvements:** add OCR and language detection, evaluate on judged queries with
   precision@k/recall@k, add semantic embeddings and a relevance-feedback loop, persist indexes for
   larger collections, and compare more tree shapes and corpus sizes.

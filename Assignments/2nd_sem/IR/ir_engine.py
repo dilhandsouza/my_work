@@ -178,7 +178,7 @@ def tokenize(
         for piece in pieces:
             if not piece:
                 continue
-            value = piece.lower() if lowercase or normalizer != "None" or remove_stopwords else piece
+            value = piece.lower() if lowercase or normalizer != "None" else piece
             if remove_stopwords and value.lower() in STOP_WORDS:
                 continue
             if normalizer == "Porter stemming":
@@ -500,64 +500,50 @@ class SearchEngine:
         return [term for term, _ in ranked[:count]]
 
 
-def compare_normalizers(documents: Sequence[Document], query_limit: int = 12) -> list[dict[str, float | int | str]]:
-    """Compare transformations against exact-token document relevance labels."""
-    exact_postings: dict[str, set[int]] = defaultdict(set)
-    for doc_id, document in enumerate(documents):
-        tokens = tokenize(document.text, remove_stopwords=False, split_hyphens=True)
-        for term in set(tokens):
-            exact_postings[term].add(doc_id)
+def compare_normalizers(
+    documents: Sequence[Document],
+    judgments: Sequence[tuple[str, set[int]]],
+    *,
+    lowercase: bool = True,
+    split_hyphens: bool = True,
+) -> tuple[list[dict[str, float | int | str | bool]], list[dict[str, float | int | str | bool]]]:
+    """Evaluate Boolean OR retrieval against independently supplied relevance judgments."""
+    if not judgments:
+        raise ValueError("Provide at least one judged query.")
+    valid_ids = set(range(len(documents)))
+    for query, relevant in judgments:
+        if not query.strip() or not relevant or not relevant <= valid_ids:
+            raise ValueError("Each query needs at least one valid relevant document.")
 
-    queries = [
-        term
-        for term, _ in sorted(exact_postings.items(), key=lambda item: (-len(item[1]), item[0]))
-        if len(term) > 2 and term not in STOP_WORDS
-    ][:query_limit]
-    results: list[dict[str, float | int | str]] = []
-    for normalizer in ("None", "Porter stemming", "Rule-based lemmatization"):
-        transformed = [
-            set(
-                tokenize(
-                    document.text,
-                    remove_stopwords=False,
-                    split_hyphens=True,
-                    normalizer=normalizer,
-                )
+    summaries: list[dict[str, float | int | str | bool]] = []
+    details: list[dict[str, float | int | str | bool]] = []
+    for remove_stopwords in (False, True):
+        for normalizer in ("None", "Porter stemming", "Rule-based lemmatization"):
+            engine = SearchEngine(
+                documents, lowercase=lowercase, remove_stopwords=remove_stopwords,
+                split_hyphens=split_hyphens, normalizer=normalizer,
             )
-            for document in documents
-        ]
-        precisions: list[float] = []
-        recalls: list[float] = []
-        for query in queries:
-            relevant = exact_postings[query]
-            query_term = tokenize(
-                query,
-                remove_stopwords=False,
-                split_hyphens=True,
-                normalizer=normalizer,
-            )
-            if not query_term:
-                continue
-            retrieved = {
-                doc_id for doc_id, terms in enumerate(transformed) if query_term[0] in terms
-            }
-            overlap = len(relevant & retrieved)
-            precisions.append(overlap / len(retrieved) if retrieved else 0.0)
-            recalls.append(overlap / len(relevant) if relevant else 0.0)
-        precision = sum(precisions) / len(precisions) if precisions else 0.0
-        recall = sum(recalls) / len(recalls) if recalls else 0.0
-        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-        label = "No normalization (exact baseline)" if normalizer == "None" else normalizer
-        results.append(
-            {
-                "normalizer": label,
-                "queries": len(precisions),
-                "precision": precision,
-                "recall": recall,
-                "macro F1": f1,
-            }
-        )
-    return results
+            metrics: list[tuple[float, float, float]] = []
+            for query, relevant in judgments:
+                retrieved = {doc_id for doc_id, _, _ in engine.search(query, "Boolean OR", limit=len(documents))}
+                overlap = len(relevant & retrieved)
+                precision = overlap / len(retrieved) if retrieved else 0.0
+                recall = overlap / len(relevant)
+                f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+                metrics.append((precision, recall, f1))
+                details.append({
+                    "query": query, "normalizer": normalizer, "stop words removed": remove_stopwords,
+                    "relevant": len(relevant), "retrieved": len(retrieved), "relevant retrieved": overlap,
+                    "precision": precision, "recall": recall, "F1": f1,
+                })
+            summaries.append({
+                "normalizer": normalizer, "stop words removed": remove_stopwords,
+                "queries": len(metrics),
+                "macro precision": sum(item[0] for item in metrics) / len(metrics),
+                "macro recall": sum(item[1] for item in metrics) / len(metrics),
+                "macro F1": sum(item[2] for item in metrics) / len(metrics),
+            })
+    return summaries, details
 
 
 @dataclass
@@ -705,7 +691,7 @@ def benchmark_trees(
 
     rows: list[dict[str, float | int | str]] = []
     for query in queries:
-        key = query.strip().lower()
+        key = query.strip()
         if not key:
             continue
         for name, tree in trees.items():
@@ -741,11 +727,18 @@ def _make_kgram_index(vocabulary: Iterable[str], k: int = 2) -> dict[str, set[st
     return index
 
 
-def wildcard_search(vocabulary: Iterable[str], pattern: str, limit: int = 50) -> tuple[list[str], int]:
+def wildcard_search(
+    vocabulary: Iterable[str], pattern: str, limit: int = 50, *, case_sensitive: bool = False,
+) -> tuple[list[str], int]:
     """Use a 2-gram candidate index then exact wildcard verification."""
-    terms = set(vocabulary)
+    original_terms = set(vocabulary)
+    normalized_terms: dict[str, set[str]] = defaultdict(set)
+    for term in original_terms:
+        normalized_terms[term if case_sensitive else term.lower()].add(term)
+    terms = set(normalized_terms)
+    pattern = pattern if case_sensitive else pattern.lower()
     kgram_index = _make_kgram_index(terms)
-    literal_runs = [part for part in re.split(r"[*?]+", pattern.lower()) if part]
+    literal_runs = [part for part in re.split(r"[*?]+", pattern) if part]
     grams = {
         part[index : index + 2]
         for part in literal_runs
@@ -756,10 +749,12 @@ def wildcard_search(vocabulary: Iterable[str], pattern: str, limit: int = 50) ->
         for gram in grams:
             candidates = candidates.intersection(kgram_index.get(gram, set()))
     regex = re.compile(
-        "".join(".*" if char == "*" else "." if char == "?" else re.escape(char) for char in pattern.lower())
+        "".join(".*" if char == "*" else "." if char == "?" else re.escape(char) for char in pattern)
     )
-    matches = sorted(term for term in candidates if regex.fullmatch(term))
-    return matches[:limit], len(candidates)
+    matches = sorted(
+        original for term in candidates if regex.fullmatch(term) for original in normalized_terms[term]
+    )
+    return matches[:limit], sum(len(normalized_terms[term]) for term in candidates)
 
 
 def edit_distance(left: str, right: str) -> int:
@@ -786,10 +781,15 @@ def spelling_suggestions(
     document_frequencies: dict[str, int],
     limit: int = 5,
     maximum_distance: int = 2,
+    *,
+    case_sensitive: bool = False,
 ) -> list[tuple[str, int]]:
     candidates = []
     for term in vocabulary:
-        distance = edit_distance(query.lower(), term.lower())
+        distance = edit_distance(
+            query if case_sensitive else query.lower(),
+            term if case_sensitive else term.lower(),
+        )
         if distance <= maximum_distance:
             candidates.append((term, distance))
     candidates.sort(key=lambda item: (item[1], -document_frequencies.get(item[0], 0), item[0]))

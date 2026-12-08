@@ -54,11 +54,27 @@ This README records the source URLs; archive file names identify their respectiv
   separately and displayed per query and as averages.
 - **Tolerant retrieval:** a 2-gram index narrows wildcard candidates before full
   pattern verification; Levenshtein distance suggests spelling corrections up to
-  two edits away.
-- **Evaluation and inference:** stemming and lemmatization are compared by macro
-  precision, recall, and F1 using exact-token document matches as automatic relevance
-  labels. This reproducible lexical proxy is not a substitute for human relevance
-  judgments, and morphological matching can improve recall while lowering precision.
+  two edits away. Both show the documents containing the matched or suggested terms.
+- **Evaluation and inference:** the app compares no normalization, Porter stemming,
+  and rule-based lemmatization with and without stop-word removal. It uses Boolean
+  OR retrieval over the complete collection and reports macro precision, recall,
+  and the mean of per-query F1 scores. Each query has independently specified
+  relevant documents; unselected documents count as non-relevant.
+
+The sample comparison uses four source-title queries, with relevance determined by
+the work named in each bundled file, and one manually reviewed `author` query
+judged relevant for the noun `author` or `authors`, but not `authority`. These five
+queries are a small, task-specific demonstration, not a general semantic benchmark.
+For your own collection, open **Inferences**, enter a query, select all relevant
+documents after inspecting them, and choose **Add or update judgment**. Repeat for
+multiple queries; the resulting comparison and per-query counts update automatically.
+Review all documents for each query, since documents not selected are treated as
+non-relevant. Judgments are stored only in the current Streamlit session and are
+cleared when the collection changes.
+
+Case-sensitive search is available when lowercasing is disabled and normalization is
+set to **None**. The stemmer and lemmatizer lowercase their inputs as part of their
+normalization. A sample experimental report is available in [REPORT.md](./REPORT.md).
 
 The rule-based lemmatizer is deliberately lightweight and may not recognize every
 English inflection. The app does not download language models or NLP data at runtime.
