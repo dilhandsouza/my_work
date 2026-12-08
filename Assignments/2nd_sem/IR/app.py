@@ -368,34 +368,70 @@ with tabs[2]:
             )
 
     st.subheader("Why biword matching can produce false positives")
-    demonstration = Document(
-        name="Controlled biword false-positive example",
-        text="New York is historic; York City is nearby.",
-        file_type="example",
-        source="in-app demonstration",
-    )
-    demo_engine = SearchEngine(
-        [demonstration],
-        lowercase=True,
-        remove_stopwords=False,
-        split_hyphens=True,
-    )
-    demo_biword = demo_engine.phrase_search("new york city", "Biword index")
-    demo_positional = demo_engine.phrase_search("new york city", "Positional index")
-    st.write(
-        "The text contains “new york” and “york city” as separate pairs, but not the contiguous phrase "
-        "“new york city”. A document-level biword intersection accepts it; positional matching rejects it."
-    )
-    st.code(demonstration.text, language=None)
-    st.write(
-        f"Controlled example — biword candidate: {'yes' if demo_biword else 'no'}; "
-        f"exact positional match: {'yes' if demo_positional else 'no'}."
-    )
-    st.info(
-        "Inference: biwords are compact and effective for two-word phrases, but intersecting document-level "
-        "pairs can combine occurrences from different positions. Positional postings verify consecutive "
-        "positions, so they are more accurate for longer exact phrases."
-    )
+    if not terms:
+        st.info("Enter a phrase containing at least one searchable word to compare its results.")
+    else:
+        st.text(f"Processed query: {' '.join(terms)}")
+        if len(terms) == 1:
+            st.write(
+                "A single-word query has no biwords. Both methods use the word's positional postings, "
+                "so biword false positives do not apply."
+            )
+        else:
+            st.text("Query biwords: " + "; ".join(f"{left} {right}" for left, right in query_pairs))
+            false_positives = biword_matches - positional_matches
+            if false_positives:
+                st.write(
+                    f"{len(false_positives)} candidate document(s) contain every query biword, "
+                    "but not the full processed phrase at consecutive token positions. "
+                    "The pairs occur separately or do not overlap in the required order:"
+                )
+                st.text("\n".join(engine.document_by_id[doc_id].name for doc_id in sorted(false_positives)))
+            elif not biword_matches:
+                st.write(
+                    "No document contains every query biword, so there are no candidates to verify "
+                    "and no observed false positives for this query."
+                )
+            elif len(terms) == 2:
+                st.write(
+                    "This query has one biword. Each candidate contains that adjacent pair, "
+                    "so the biword and positional results agree."
+                )
+            else:
+                st.write(
+                    f"All {len(biword_matches)} biword candidate(s) also contain the full processed "
+                    "phrase at consecutive token positions. There are no observed false positives "
+                    "for this query, though separate pairs can cause them for longer phrases."
+                )
+        st.caption(
+            "Phrase matching uses the selected case, hyphen, and normalization settings and retains stop words."
+        )
+
+    with st.expander("Optional fixed example of a biword false positive"):
+        demonstration = Document(
+            name="Controlled biword false-positive example",
+            text="New York is historic; York City is nearby.",
+            file_type="example",
+            source="in-app demonstration",
+        )
+        demo_engine = SearchEngine(
+            [demonstration],
+            lowercase=True,
+            remove_stopwords=False,
+            split_hyphens=True,
+        )
+        demo_biword = demo_engine.phrase_search("new york city", "Biword index")
+        demo_positional = demo_engine.phrase_search("new york city", "Positional index")
+        st.write(
+            "For the fixed query “new york city”, the text contains “new york” and “york city” "
+            "as separate pairs, but not the contiguous phrase. A document-level biword intersection "
+            "accepts it; positional matching rejects it."
+        )
+        st.code(demonstration.text, language=None)
+        st.write(
+            f"Fixed example — biword candidate: {'yes' if demo_biword else 'no'}; "
+            f"exact positional match: {'yes' if demo_positional else 'no'}."
+        )
 
 with tabs[3]:
     st.header("BST and B-tree dictionary benchmark")

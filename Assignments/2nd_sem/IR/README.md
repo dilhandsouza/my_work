@@ -46,8 +46,9 @@ This README records the source URLs; archive file names identify their respectiv
 - **Search:** BM25 ranking, Boolean AND, and Boolean OR; query and document processing
   use the same selected settings.
 - **Phrase queries:** document-level biword candidates and exact positional matching.
-  The app displays both index representations and a controlled example of a biword
-  false positive on a longer phrase.
+  The app displays both index representations and explains the current query's
+  false positives, if any. An optional fixed example illustrates how separated
+  biwords can create a false positive for a longer phrase.
 - **Dictionary comparison:** a binary search tree and a B-tree (minimum degree 4)
   store term postings. Repeated query search and posting retrieval times are measured
   separately and displayed per query and as averages.
