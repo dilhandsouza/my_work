@@ -164,7 +164,10 @@ def _positive_int(value: str, label: str) -> int:
     """Convert a decimal positive integer or report which field is invalid."""
     if not re.fullmatch(r"\d+", value):
         raise InputError(f"{label} must be a positive integer")
-    parsed = int(value)
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise InputError(f"{label} is too large to parse") from exc
     if parsed <= 0:
         raise InputError(f"{label} must be a positive integer")
     return parsed
@@ -389,7 +392,13 @@ def format_output(
 def run(input_path: Path, output_path: Path) -> None:
     """Read one problem and write either its plan or one invalid-input line."""
     try:
-        problem = parse_input(input_path.read_text(encoding="utf-8"))
+        try:
+            text = input_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise InputError("input file is not valid UTF-8") from exc
+        except OSError as exc:
+            raise InputError(f"cannot read input file: {exc.strerror or str(exc)}") from exc
+        problem = parse_input(text)
         order, generation, trips = solve(problem)
         result = format_output(problem, order, generation, trips)
     except InputError as exc:
