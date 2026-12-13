@@ -1,4 +1,9 @@
-"""Genetic-algorithm solver for the PS15 relief drone routing assignment."""
+"""Plan relief-drone trips with Dijkstra's algorithm and a genetic algorithm.
+
+Run without arguments to read inputPS15.txt and write outputPS15.txt in the
+current directory. Alternatively, pass the input and output paths in that order.
+The genetic algorithm searches for a good route but cannot guarantee the optimum.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,8 @@ class InputError(ValueError):
 
 @dataclass(frozen=True)
 class Problem:
+    """Input parameters, camp demands, and undirected corridor lengths."""
+
     population_size: int
     generations: int
     crossover_rate: float
@@ -30,6 +37,8 @@ class Problem:
 
 @dataclass(frozen=True)
 class Trip:
+    """A depot-to-depot trip, storing camps in service order."""
+
     camps: list[str]
     load: int
     distance: int
@@ -47,6 +56,12 @@ HEADER_NAMES = {
 
 
 def parse_input(text: str) -> Problem:
+    """Parse and validate the assignment's labelled input-file format.
+
+    Section records are slash-separated; empty lines are ignored. Invalid
+    fields, repeated sections or camps, and demands above capacity raise
+    InputError. Graph reachability is checked later by shortest_distances().
+    """
     headers: dict[str, str] = {}
     demands: dict[str, int] = {}
     corridors: list[tuple[str, str, int]] = []
@@ -58,6 +73,8 @@ def parse_input(text: str) -> Problem:
         if not line:
             continue
 
+        # Track the active section so the same slash syntax is interpreted
+        # correctly as either a camp demand or a corridor.
         if line in ("Camp Demands:", "Corridors:"):
             section_name = line[:-1]
             if section_name in seen_sections:
@@ -98,6 +115,8 @@ def parse_input(text: str) -> Problem:
         else:
             raise InputError(f"unexpected content on line {line_number}")
 
+    # Validate presence before converting values; this produces useful errors
+    # instead of silently supplying defaults for missing input.
     required = set(HEADER_NAMES.values())
     missing = required - headers.keys()
     if missing:
@@ -142,6 +161,7 @@ def parse_input(text: str) -> Problem:
 
 
 def _positive_int(value: str, label: str) -> int:
+    """Convert a decimal positive integer or report which field is invalid."""
     if not re.fullmatch(r"\d+", value):
         raise InputError(f"{label} must be a positive integer")
     parsed = int(value)
@@ -151,6 +171,7 @@ def _positive_int(value: str, label: str) -> int:
 
 
 def _rate(value: str, label: str) -> float:
+    """Accept finite crossover/mutation probabilities in the range [0, 1]."""
     try:
         parsed = float(value)
     except ValueError as exc:
@@ -161,10 +182,16 @@ def _rate(value: str, label: str) -> float:
 
 
 def shortest_distances(problem: Problem) -> dict[str, dict[str, int]]:
+    """Run Dijkstra from the depot and each camp over the corridor graph.
+
+    Intermediate corridor locations need not be camps. Distances include those
+    locations even though the printed trip lists only the depot and served camps.
+    """
     graph: dict[str, dict[str, int]] = {}
     for first, second, length in problem.corridors:
         graph.setdefault(first, {})
         graph.setdefault(second, {})
+        # Corridors are bidirectional; keep the shortest if a pair is repeated.
         graph[first][second] = min(length, graph[first].get(second, length))
         graph[second][first] = min(length, graph[second].get(first, length))
     graph.setdefault(problem.depot, {})
@@ -178,6 +205,7 @@ def shortest_distances(problem: Problem) -> dict[str, dict[str, int]]:
         queue = [(0, source)]
         while queue:
             distance, location = heapq.heappop(queue)
+            # A shorter route may have been queued after this entry was added.
             if distance != best[location]:
                 continue
             for neighbor, length in graph[location].items():
@@ -187,6 +215,8 @@ def shortest_distances(problem: Problem) -> dict[str, dict[str, int]]:
                     heapq.heappush(queue, (candidate, neighbor))
         distances[source] = best
 
+    # In an undirected graph, depot reachability also ensures every camp can
+    # reach every other camp through the depot if necessary.
     for camp in problem.demands:
         if camp not in distances[problem.depot]:
             raise InputError(f"camp {camp} is unreachable from depot {problem.depot}")
@@ -198,6 +228,12 @@ def make_trips(
     order: list[str],
     distances: dict[str, dict[str, int]],
 ) -> list[Trip]:
+    """Split an order greedily into capacity-limited trips and calculate costs.
+
+    The next camp always remains next in the order: if it does not fit, the
+    drone returns to the depot before serving it. Each leg uses a precomputed
+    shortest-path distance rather than requiring a direct corridor.
+    """
     groups: list[list[str]] = []
     current: list[str] = []
     load = 0
@@ -212,6 +248,7 @@ def make_trips(
     if current:
         groups.append(current)
 
+    # Include the depot at both ends when summing each trip's route distance.
     trips = []
     for camps in groups:
         route = [problem.depot, *camps, problem.depot]
@@ -228,10 +265,17 @@ def fitness(
     order: list[str],
     distances: dict[str, dict[str, int]],
 ) -> int:
+    """Return total distance across all trips; lower fitness is better."""
     return sum(trip.distance for trip in make_trips(problem, order, distances))
 
 
 def order_crossover(first: list[str], second: list[str], rng: random.Random) -> list[str]:
+    """Create a valid permutation using order crossover (OX).
+
+    Copy an inclusive segment from the first parent. Starting after that segment
+    and wrapping around, fill empty positions with the second parent's camps in
+    order, skipping camps already copied. No camp is added twice.
+    """
     if len(first) < 2:
         return first.copy()
     left, right = sorted(rng.sample(range(len(first)), 2))
@@ -245,6 +289,7 @@ def order_crossover(first: list[str], second: list[str], rng: random.Random) -> 
 
 
 def mutate(order: list[str], rng: random.Random) -> list[str]:
+    """Swap two distinct positions without changing the set of camps."""
     result = order.copy()
     if len(result) >= 2:
         first, second = rng.sample(range(len(result)), 2)
@@ -253,10 +298,18 @@ def mutate(order: list[str], rng: random.Random) -> list[str]:
 
 
 def solve(problem: Problem) -> tuple[list[str], int, list[Trip]]:
+    """Evolve delivery-order permutations and return the best route found.
+
+    Population size, generation count, probabilities and random seed come from
+    the input. The first generation of the retained best chromosome is returned
+    alongside its order and decoded trips.
+    """
     distances = shortest_distances(problem)
     rng = random.Random(problem.random_seed)
     camps = list(problem.demands)
 
+    # Generation 0 consists solely of random permutations. A local seeded
+    # generator makes repeated runs with the same input reproducible.
     population = []
     for _ in range(problem.population_size):
         chromosome = camps.copy()
@@ -268,10 +321,14 @@ def solve(problem: Problem) -> tuple[list[str], int, list[Trip]]:
     found_generation = 0
 
     for generation in range(1, problem.generations + 1):
+        # Elitism: place an unchanged copy of the best-so-far chromosome in
+        # every new population before creating any offspring.
         new_population = [best_order.copy()]
         while len(new_population) < problem.population_size:
             parent_a = _tournament(population, problem, distances, rng)
             parent_b = _tournament(population, problem, distances, rng)
+            # Skipping crossover copies a parent; mutation is an independent
+            # probability check and can still be applied to that copy.
             if rng.random() < problem.crossover_rate:
                 child = order_crossover(parent_a, parent_b, rng)
             else:
@@ -285,6 +342,8 @@ def solve(problem: Problem) -> tuple[list[str], int, list[Trip]]:
             population, key=lambda order: fitness(problem, order, distances)
         )
         generation_fitness = fitness(problem, generation_best, distances)
+        # Ties do not replace the incumbent, preserving its first-found
+        # generation. Only a strictly shorter route becomes the new best.
         if generation_fitness < best_fitness:
             best_order = generation_best.copy()
             best_fitness = generation_fitness
@@ -299,6 +358,7 @@ def _tournament(
     distances: dict[str, dict[str, int]],
     rng: random.Random,
 ) -> list[str]:
+    """Select the lowest-distance chromosome from up to three random candidates."""
     competitors = rng.sample(population, min(3, len(population)))
     return min(competitors, key=lambda order: fitness(problem, order, distances))
 
@@ -306,6 +366,7 @@ def _tournament(
 def format_output(
     problem: Problem, order: list[str], generation: int, trips: list[Trip]
 ) -> str:
+    """Format the selected order and trip details as required by PS15."""
     lines = [
         f"Best Delivery Order: {' '.join(order)}",
         f"Found In Generation: {generation}",
@@ -326,6 +387,7 @@ def format_output(
 
 
 def run(input_path: Path, output_path: Path) -> None:
+    """Read one problem and write either its plan or one invalid-input line."""
     try:
         problem = parse_input(input_path.read_text(encoding="utf-8"))
         order, generation, trips = solve(problem)
@@ -336,6 +398,7 @@ def run(input_path: Path, output_path: Path) -> None:
 
 
 def main() -> None:
+    """Use optional input/output paths or the assignment's default filenames."""
     input_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("inputPS15.txt")
     output_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("outputPS15.txt")
     run(input_path, output_path)
