@@ -1,0 +1,7 @@
+Best Delivery Order: C5 C6 C4 C3 C7 C2 C1
+Found In Generation: 0
+Trip 1: D -> C5 -> C6 -> C4 -> D | Load = 30 kg | Distance = 31 km
+Trip 2: D -> C3 -> C7 -> C2 -> D | Load = 29 kg | Distance = 33 km
+Trip 3: D -> C1 -> D | Load = 12 kg | Distance = 10 km
+Number of Trips: 3
+Total Distance: 74 km

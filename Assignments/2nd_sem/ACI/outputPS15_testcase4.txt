@@ -1,0 +1,6 @@
+Best Delivery Order: CENTRAL WEST EAST SOUTH NORTH
+Found In Generation: 0
+Trip 1: DEPOT -> CENTRAL -> WEST -> EAST -> DEPOT | Load = 15 kg | Distance = 23 km
+Trip 2: DEPOT -> SOUTH -> NORTH -> DEPOT | Load = 15 kg | Distance = 26 km
+Number of Trips: 2
+Total Distance: 49 km

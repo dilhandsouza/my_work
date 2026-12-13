@@ -1,0 +1,21 @@
+Population Size: 30
+Generations: 60
+Crossover Rate: 0.9
+Mutation Rate: 0.2
+Random Seed: 11
+Depot: BASE
+Payload Capacity: 20
+Camp Demands:
+A / 10
+B / 10
+C / 6
+D / 4
+Corridors:
+BASE / A / 4
+BASE / B / 5
+BASE / C / 8
+BASE / D / 7
+A / B / 3
+A / C / 6
+B / D / 5
+C / D / 2

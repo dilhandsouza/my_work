@@ -1,0 +1,6 @@
+Best Delivery Order: B D C A
+Found In Generation: 0
+Trip 1: BASE -> B -> D -> C -> BASE | Load = 20 kg | Distance = 20 km
+Trip 2: BASE -> A -> BASE | Load = 10 kg | Distance = 8 km
+Number of Trips: 2
+Total Distance: 28 km

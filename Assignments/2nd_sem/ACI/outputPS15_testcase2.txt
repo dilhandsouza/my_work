@@ -1,0 +1,7 @@
+Best Delivery Order: K1 K3 K5 K6 K4 K2
+Found In Generation: 5
+Trip 1: HQ -> K1 -> K3 -> HQ | Load = 22 kg | Distance = 22 km
+Trip 2: HQ -> K5 -> K6 -> K4 -> HQ | Load = 22 kg | Distance = 31 km
+Trip 3: HQ -> K2 -> HQ | Load = 7 kg | Distance = 8 km
+Number of Trips: 3
+Total Distance: 61 km

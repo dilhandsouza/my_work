@@ -1,0 +1,23 @@
+Population Size: 40
+Generations: 80
+Crossover Rate: 0.85
+Mutation Rate: 0.25
+Random Seed: 23
+Depot: DEPOT
+Payload Capacity: 15
+Camp Demands:
+NORTH / 8
+SOUTH / 7
+EAST / 5
+WEST / 6
+CENTRAL / 4
+Corridors:
+DEPOT / JUNCTION / 3
+JUNCTION / NORTH / 4
+JUNCTION / SOUTH / 6
+JUNCTION / CENTRAL / 2
+CENTRAL / EAST / 3
+CENTRAL / WEST / 4
+NORTH / EAST / 5
+SOUTH / WEST / 3
+EAST / WEST / 6

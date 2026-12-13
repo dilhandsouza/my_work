@@ -1,0 +1,12 @@
+Population Size: 12
+Generations: 20
+Crossover Rate: 1.0
+Mutation Rate: 1.0
+Random Seed: 5
+Depot: HOME
+Payload Capacity: 10
+Camp Demands:
+ONLY / 10
+Corridors:
+HOME / WAYPOINT / 3
+WAYPOINT / ONLY / 4

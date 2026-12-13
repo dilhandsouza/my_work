@@ -1,0 +1,5 @@
+Best Delivery Order: ONLY
+Found In Generation: 0
+Trip 1: HOME -> ONLY -> HOME | Load = 10 kg | Distance = 14 km
+Number of Trips: 1
+Total Distance: 14 km
